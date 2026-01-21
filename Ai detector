@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AI Entry Detection</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest"></script>
+
+<style>
+body {
+  background: #0e1224;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+
+.box {
+  max-width: 720px;
+  margin: 40px auto;
+  background: #1a1f3d;
+  padding: 25px;
+  border-radius: 14px;
+  box-shadow: 0 0 20px rgba(0,0,0,.6);
+}
+
+h1 {
+  margin-bottom: 5px;
+}
+
+button {
+  background: #4f6cff;
+  color: white;
+  border: none;
+  padding: 12px 24px;
+  border-radius: 8px;
+  font-size: 16px;
+  cursor: pointer;
+  margin-top: 15px;
+}
+
+button:hover {
+  background: #3a52d4;
+}
+
+canvas {
+  margin-top: 15px;
+  border-radius: 10px;
+}
+
+.status {
+  margin-top: 15px;
+  font-size: 18px;
+}
+
+.label {
+  margin: 4px;
+}
+</style>
+</head>
+
+<body>
+<div class="box">
+  <h1>🎥 AI Course Entry System</h1>
+  <p>Confidence ≥ 85% for 2 seconds</p>
+
+  <button onclick="start()">Start Camera</button>
+
+  <div id="cam"></div>
+  <div id="labels" class="status"></div>
+</div>
+
+<script>
+/* ===== CONFIG ===== */
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/PG6zHSrTC/";
+const WEBHOOK = "https://discord.com/api/webhooks/1460230768902275191/vNhRAgpGfvoAHPWbRnozhj8NPUm7BF7AiRTTdusrLaot8jlGq5xiGJpKq2_hF2p2SlOe";
+
+const CONFIDENCE = 0.85;
+const HOLD_TIME = 2000; // 2 seconds
+/* ================== */
+
+let model, webcam;
+let activeClass = null;
+let startTime = 0;
+let sentCooldown = false;
+
+async function start() {
+  model = await tmImage.load(
+    MODEL_URL + "model.json",
+    MODEL_URL + "metadata.json"
+  );
+
+  webcam = new tmImage.Webcam(320, 240, true);
+  await webcam.setup();
+  await webcam.play();
+
+  document.getElementById("cam").appendChild(webcam.canvas);
+  requestAnimationFrame(loop);
+}
+
+async function loop() {
+  webcam.update();
+  await predict();
+  requestAnimationFrame(loop);
+}
+
+async function predict() {
+  const predictions = await model.predict(webcam.canvas);
+  const labelBox = document.getElementById("labels");
+  labelBox.innerHTML = "";
+
+  let top = predictions.reduce((a, b) =>
+    a.probability > b.probability ? a : b
+  );
+
+  predictions.forEach(p => {
+    labelBox.innerHTML +=
+      `<div class="label">${p.className}: ${(p.probability*100).toFixed(1)}%</div>`;
+  });
+
+  if (top.probability >= CONFIDENCE && top.className !== "nothing") {
+    if (activeClass !== top.className) {
+      activeClass = top.className;
+      startTime = Date.now();
+    } else if (Date.now() - startTime >= HOLD_TIME && !sentCooldown) {
+      sendMessage(top.className);
+      sentCooldown = true;
+      setTimeout(() => sentCooldown = false, 10000);
+    }
+  } else {
+    activeClass = null;
+    startTime = 0;
+  }
+}
+
+function sendMessage(className) {
+  let message = "";
+
+  if (className === "registered") {
+    message = "❌ Somebody unregistered entered";
+  } else {
+    message = `✅ ${className} entered`;
+  }
+
+  fetch(WEBHOOK, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: message })
+  });
+}
+</script>
+</body>
+</html>
